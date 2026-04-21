@@ -10,6 +10,8 @@ PLACEHOLDER_ENV_VALUES = {
     "EMAIL_API_TOKEN": {"replace-with-your-token"},
     "EMAIL_DOMAIN": {"example.com"},
     "EMAIL_DOMAINS": {"example.com", "example.org"},
+    "YYDSMAIL_API_URL": {"https://your-yydsmail-api.example.com/v1"},
+    "YYDSMAIL_API_KEY": {"replace-with-your-yydsmail-api-key"},
     "DUCKMAIL_DOMAIN": {"example.com"},
     "DUCKMAIL_DOMAINS": {"example.com", "example.org"},
     "SERVER_URL": {"https://your-server.example.com"},
@@ -85,11 +87,13 @@ _load_dotenv()
 
 # 邮箱配置
 EMAIL_PROVIDER = _get_str("EMAIL_PROVIDER", "cloudflare").lower()
-SUPPORTED_EMAIL_PROVIDERS = ("cloudflare", "duckmail")
+SUPPORTED_EMAIL_PROVIDERS = ("cloudflare", "duckmail", "yydsmail")
 EMAIL_API_URL = _get_str("EMAIL_API_URL")
 EMAIL_API_TOKEN = _get_str("EMAIL_API_TOKEN")
 EMAIL_DOMAIN = _get_str("EMAIL_DOMAIN")
 EMAIL_DOMAINS = _get_list("EMAIL_DOMAINS", EMAIL_DOMAIN)
+YYDSMAIL_API_URL = _get_str("YYDSMAIL_API_URL", "https://maliapi.215.im/v1")
+YYDSMAIL_API_KEY = _get_str("YYDSMAIL_API_KEY")
 DUCKMAIL_API_URL = _get_str("DUCKMAIL_API_URL", "https://api.duckmail.sbs")
 DUCKMAIL_API_KEY = _get_str("DUCKMAIL_API_KEY")
 DUCKMAIL_DOMAIN = _get_str("DUCKMAIL_DOMAIN")

@@ -33,7 +33,7 @@ integration, use the standalone project:
 
 - Multi-service launcher: choose Tavily / Firecrawl / Exa at startup
 - Automatic environment bootstrap: checks `venv`, dependencies, and browsers
-- Unified mail layer: supports Cloudflare Mail API and DuckMail
+- Unified mail layer: supports Cloudflare Mail API, DuckMail, and YYDS Mail
 - Multi-domain support: choose the active domain at runtime
 - Concurrent registration: batch and parallel runs are supported
 - Background browser mode: headless by default, visible mode when debugging
@@ -68,6 +68,14 @@ cp .env.example .env
 ```
 
 Edit `.env` and fill in your mail settings and optional upload settings.
+
+```env
+EMAIL_PROVIDER=yydsmail
+YYDSMAIL_API_URL=https://maliapi.215.im/v1
+YYDSMAIL_API_KEY=AC-your-key
+```
+
+YYDS Mail dynamically fetches available domains and also supports a random-domain option for automatic selection.
 
 If `SERVER_URL` and `SERVER_ADMIN_PASSWORD` are configured, successful registrations can be uploaded automatically.
 

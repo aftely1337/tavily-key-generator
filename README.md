@@ -32,7 +32,7 @@
 
 - 多服务启动台：启动时可选择 Tavily / Firecrawl / Exa
 - 自动环境准备：自动检查 `venv`、依赖和浏览器
-- 邮箱链路统一：支持 Cloudflare Mail API 和 DuckMail
+- 邮箱链路统一：支持 Cloudflare Mail API、DuckMail 和 YYDS Mail
 - 多域名可选：启动时选择本轮注册用的域名
 - 并发注册：支持批量和并发执行
 - 后台浏览器模式：默认 headless，必要时可切前台排查
@@ -67,6 +67,14 @@ cp .env.example .env
 ```
 
 编辑 `.env`，填好邮箱配置和可选上传配置。
+
+```env
+EMAIL_PROVIDER=yydsmail
+YYDSMAIL_API_URL=https://maliapi.215.im/v1
+YYDSMAIL_API_KEY=AC-your-key
+```
+
+YYDS Mail 会动态拉取可用域名，也支持使用随机域名选项自动挑选域名。
 
 如果已经配置了 `SERVER_URL` 和 `SERVER_ADMIN_PASSWORD`，注册成功后可以自动上传。
 

@@ -5,6 +5,7 @@
 2. DuckMail API
 """
 import html
+import logging
 import random
 import re
 import string
@@ -23,6 +24,8 @@ from config import (
     EMAIL_DOMAINS,
     EMAIL_POLL_INTERVAL,
     EMAIL_PROVIDER,
+    YYDSMAIL_API_KEY,
+    YYDSMAIL_API_URL,
 )
 
 _DUCKMAIL_DOMAIN_PRIORITY = (
@@ -31,15 +34,24 @@ _DUCKMAIL_DOMAIN_PRIORITY = (
 )
 _DUCKMAIL_DOMAIN_CACHE = None
 _DUCKMAIL_MAILBOX_CACHE = {}
+_YYDSMAIL_DOMAIN_CACHE = None
+_YYDSMAIL_MAILBOX_CACHE = {}
 _SELECTED_DOMAIN = ""
 _SUPPORTED_SERVICES = ("tavily", "firecrawl", "exa")
+RANDOM_DOMAIN_SENTINEL = "__RANDOM__"
+
+
+class YYDSMailAuthConfigError(RuntimeError):
+    pass
 
 
 def rand_str(n=8):
     return "".join(random.choices(string.ascii_lowercase + string.digits, k=n))
 
 def get_configured_domains():
-    """返回当前 provider 在配置里声明的可选域名。"""
+    """Return configured domains for the active provider."""
+    if EMAIL_PROVIDER == "yydsmail":
+        return _yydsmail_domains()[:]
     if EMAIL_PROVIDER == "duckmail":
         return DUCKMAIL_DOMAINS[:]
     return EMAIL_DOMAINS[:]
@@ -47,6 +59,14 @@ def get_configured_domains():
 def get_active_domain():
     """返回当前实际使用的域名。"""
     if _SELECTED_DOMAIN:
+        if _SELECTED_DOMAIN == RANDOM_DOMAIN_SENTINEL:
+            configured = get_configured_domains()
+            if configured:
+                return configured[0]
+
+            if EMAIL_PROVIDER == "duckmail":
+                return DUCKMAIL_DOMAIN
+            return EMAIL_DOMAIN
         return _SELECTED_DOMAIN
 
     configured = get_configured_domains()
@@ -86,6 +106,8 @@ def create_email(service="tavily"):
 
     if EMAIL_PROVIDER == "duckmail":
         email = _create_duckmail_mailbox(password, prefix)
+    elif EMAIL_PROVIDER == "yydsmail":
+        email = _create_yydsmail_mailbox(password, prefix)
     else:
         username = f"{prefix}-{rand_str()}"
         email = f"{username}@{get_active_domain()}"
@@ -139,6 +161,8 @@ def _poll_mailbox(email, timeout, extractor, found_message, timeout_message, err
                 if result:
                     print(found_message)
                     return result
+        except YYDSMailAuthConfigError:
+            raise
         except Exception as exc:
             print(f"⚠️  {error_prefix}: {exc}")
 
@@ -211,11 +235,90 @@ def _extract_email_code(message, service="tavily"):
 
 
 def _iter_messages(email):
+    if EMAIL_PROVIDER == "yydsmail":
+        yield from _yydsmail_iter_messages(email)
+        return
+
     if EMAIL_PROVIDER == "duckmail":
         yield from _duckmail_iter_messages(email)
         return
 
     yield from _cloudflare_iter_messages(email)
+
+
+
+def _unwrap_yydsmail_data(payload):
+    if isinstance(payload, dict):
+        return payload.get("data", payload)
+    return payload
+
+
+
+def _yydsmail_mailbox_context(email):
+    mailbox = _YYDSMAIL_MAILBOX_CACHE.get(email)
+    if not mailbox:
+        raise RuntimeError("YYDS Mail 邮箱上下文不存在，请重新生成邮箱后再试")
+    return mailbox
+
+
+
+def _yydsmail_api_data(response):
+    response.raise_for_status()
+    return _unwrap_yydsmail_data(response.json())
+
+
+
+def _yydsmail_iter_messages(email):
+    mailbox = _yydsmail_mailbox_context(email)
+    temp_token = mailbox.get("temp_token")
+    use_api_key = not bool(temp_token)
+
+    response = _yydsmail_request(
+        "GET",
+        "/messages",
+        temp_token=temp_token,
+        use_api_key=use_api_key,
+        params={"address": email},
+    )
+    if temp_token and response.status_code == 401:
+        use_api_key = True
+        response = _yydsmail_request(
+            "GET",
+            "/messages",
+            use_api_key=True,
+            params={"address": email},
+        )
+    if use_api_key and response.status_code in (401, 403):
+        raise YYDSMailAuthConfigError("YYDS Mail auth/config error while listing messages")
+
+    messages = _yydsmail_api_data(response) or []
+    for message in messages:
+        message_id = message.get("id")
+        if not message_id:
+            continue
+
+        detail = _yydsmail_request(
+            "GET",
+            f"/messages/{message_id}",
+            temp_token=None if use_api_key else temp_token,
+            use_api_key=use_api_key,
+            params={"address": email},
+        )
+        if temp_token and not use_api_key and detail.status_code == 401:
+            use_api_key = True
+            detail = _yydsmail_request(
+                "GET",
+                f"/messages/{message_id}",
+                use_api_key=True,
+                params={"address": email},
+            )
+        if use_api_key and detail.status_code in (401, 403):
+            raise YYDSMailAuthConfigError("YYDS Mail auth/config error while fetching message details")
+
+        try:
+            yield _yydsmail_api_data(detail)
+        except Exception as exc:
+            logging.warning("YYDS Mail 拉取邮件详情失败: %s", exc)
 
 
 def _cloudflare_iter_messages(email):
@@ -252,6 +355,88 @@ def _duckmail_iter_messages(email):
             detail = _duckmail_request("GET", f"/messages/{message_id}", token=token)
         detail.raise_for_status()
         yield detail.json()
+
+
+def _create_yydsmail_mailbox(password, prefix):
+    domain = _choose_yydsmail_domain()
+    local_part = f"{prefix}-{rand_str()}"
+    response = _yydsmail_request(
+        "POST",
+        "/accounts",
+        use_api_key=True,
+        json={"localPart": local_part, "domain": domain},
+    )
+    response.raise_for_status()
+
+    account = _unwrap_yydsmail_data(response.json()) or {}
+    email = account.get("address") or f"{local_part}@{domain}"
+    _YYDSMAIL_MAILBOX_CACHE[email] = {
+        "address": email,
+        "domain": domain,
+        "local_part": local_part,
+        "password": password,
+        "temp_token": account.get("token") or account.get("tempToken"),
+    }
+    return email
+
+
+
+def _choose_yydsmail_domain():
+    domains = _yydsmail_domains()
+    selected = _SELECTED_DOMAIN or get_active_domain()
+
+    if selected == RANDOM_DOMAIN_SENTINEL:
+        return random.choice(domains)
+
+    if selected:
+        if selected not in domains:
+            raise RuntimeError(
+                f"Configured YYDS Mail domain unavailable: {selected}; current domains: {', '.join(domains)}"
+            )
+        return selected
+
+    return domains[0]
+
+
+
+def _yydsmail_domains(force_refresh=False):
+    global _YYDSMAIL_DOMAIN_CACHE
+    if _YYDSMAIL_DOMAIN_CACHE is not None and not force_refresh:
+        return _YYDSMAIL_DOMAIN_CACHE
+
+    response = _yydsmail_request("GET", "/domains", use_api_key=True)
+    domains = [
+        item.get("domain")
+        for item in (_yydsmail_api_data(response) or [])
+        if isinstance(item, dict) and item.get("domain")
+    ]
+    if not domains:
+        raise RuntimeError("YYDS Mail 未返回可用域名")
+
+    _YYDSMAIL_DOMAIN_CACHE = domains
+    return domains
+
+
+
+def _yydsmail_request(method, path, temp_token=None, use_api_key=False, **kwargs):
+    headers = dict(kwargs.pop("headers", {}))
+    if temp_token:
+        headers["Authorization"] = f"Bearer {temp_token}"
+    elif use_api_key:
+        if not YYDSMAIL_API_KEY:
+            raise YYDSMailAuthConfigError("YYDSMAIL_API_KEY is required when use_api_key=True")
+        headers["X-API-Key"] = YYDSMAIL_API_KEY
+
+    if "json" in kwargs:
+        headers.setdefault("Content-Type", "application/json")
+
+    return std_requests.request(
+        method,
+        f"{YYDSMAIL_API_URL.rstrip('/')}{path}",
+        headers=headers,
+        timeout=kwargs.pop("timeout", 15),
+        **kwargs,
+    )
 
 
 def _create_duckmail_mailbox(password, prefix):

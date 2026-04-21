@@ -93,17 +93,53 @@ from config import (
     SOLVER_PORT,
     SOLVER_THREADS,
     LOCAL_SOLVER_URL,
+    YYDSMAIL_API_URL,
+    YYDSMAIL_API_KEY,
 )
 from tavily_core import create_email as create_tavily_email, register as register_tavily
 from firecrawl_core import register as register_firecrawl
 from exa_core import register as register_exa
-from mail_provider import create_email, get_active_domain, get_configured_domains, set_selected_domain
+from mail_provider import create_email, get_active_domain, get_configured_domains, set_selected_domain, RANDOM_DOMAIN_SENTINEL
 
 # ──────────────────────────────────────────────
 # Solver 管理
 # ──────────────────────────────────────────────
 
 solver_proc = None
+
+
+def _runtime_root():
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _solver_script_path():
+    return os.path.join(_runtime_root(), "api_solver.py")
+
+
+def _solver_venv_dir():
+    return os.path.join(_runtime_root(), "venv")
+
+
+def _matches_solver_process(cmdline, solver_script, solver_port):
+    normalized_cmdline = []
+    for part in cmdline or []:
+        part_str = str(part)
+        if os.path.exists(part_str):
+            normalized_cmdline.append(os.path.abspath(part_str))
+        else:
+            normalized_cmdline.append(part_str)
+
+    solver_script = os.path.abspath(solver_script)
+    if solver_script not in normalized_cmdline:
+        return False
+
+    for index, part in enumerate(normalized_cmdline):
+        if part == "--port" and index + 1 < len(normalized_cmdline):
+            return str(normalized_cmdline[index + 1]) == str(solver_port)
+        if part.startswith("--port="):
+            return part.split("=", 1)[1] == str(solver_port)
+    return False
+
 
 def _camoufox_browser_ready():
     try:
@@ -241,6 +277,11 @@ def validate_runtime_config(upload, show_provider_summary=True):
         required["DUCKMAIL_API_URL"] = DUCKMAIL_API_URL
         if any(is_placeholder_env_value("DUCKMAIL_DOMAINS", item) for item in DUCKMAIL_DOMAINS):
             append_unique(placeholder, "DUCKMAIL_DOMAIN / DUCKMAIL_DOMAINS")
+    elif EMAIL_PROVIDER == "yydsmail":
+        required.update({
+            "YYDSMAIL_API_URL": YYDSMAIL_API_URL,
+            "YYDSMAIL_API_KEY": YYDSMAIL_API_KEY,
+        })
     else:
         required.update({
             "EMAIL_API_URL": EMAIL_API_URL,
@@ -281,6 +322,11 @@ def validate_runtime_config(upload, show_provider_summary=True):
             api_hint = "已配置 API Key" if DUCKMAIL_API_KEY else "未配置 API Key（仅可使用公开域名）"
             print(f"📧 当前邮箱 provider: duckmail")
             print(f"   域名配置: {configured}")
+            print(f"   API: {api_hint}")
+        elif EMAIL_PROVIDER == "yydsmail":
+            api_hint = "configured" if YYDSMAIL_API_KEY else "unconfigured"
+            print("📧 当前邮箱 provider: yydsmail")
+            print("   domain source: runtime dynamic fetch")
             print(f"   API: {api_hint}")
         else:
             print(f"📧 当前邮箱 provider: cloudflare")
@@ -323,35 +369,53 @@ def print_runtime_summary(service="tavily"):
         print(f"  Solver 端口: {SOLVER_PORT}")
 
 def prompt_domain_choice():
-    domains = get_configured_domains()
+    try:
+        domains = get_configured_domains()
+    except Exception as exc:
+        if EMAIL_PROVIDER == "yydsmail":
+            print(f"❌ YYDS Mail 域名获取失败，请检查 API 配置或网络后重试: {exc}")
+            return False
+        raise
+
+    random_option_label = "随机域名（每创建一个邮箱都重新随机）"
+    supports_random_option = EMAIL_PROVIDER == "yydsmail" and len(domains) > 1
+    option_count = len(domains) + (1 if supports_random_option else 0)
+
     if not domains:
         print(f"📮 当前域名: {get_active_domain() or '自动选择'}")
-        return
+        return True
 
     if len(domains) == 1:
         set_selected_domain(domains[0])
         print(f"📮 当前域名: {domains[0]}")
-        return
+        return True
 
     print("\n检测到多个可选域名：")
     for index, domain in enumerate(domains, start=1):
         print(f"  {index}. {domain}")
+    if supports_random_option:
+        print(f"  {len(domains) + 1}. {random_option_label}")
 
     while True:
-        print(f"请选择本轮使用的域名 (1-{len(domains)}，默认 1): ", end="")
+        print(f"请选择本轮使用的域名 (1-{option_count}，默认 1): ", end="")
         raw = input().strip()
         if raw == "":
             choice = 1
-        elif raw.isdigit() and 1 <= int(raw) <= len(domains):
+        elif raw.isdigit() and 1 <= int(raw) <= option_count:
             choice = int(raw)
         else:
             print("❌ 请输入有效编号")
             continue
 
+        if supports_random_option and choice == option_count:
+            set_selected_domain(RANDOM_DOMAIN_SENTINEL)
+            print(f"📮 已选择域名: {random_option_label}")
+            return True
+
         selected = domains[choice - 1]
         set_selected_domain(selected)
         print(f"📮 已选择域名: {selected}")
-        return
+        return True
 
 def prompt_register_count():
     while True:
@@ -392,51 +456,61 @@ def prompt_upload_choice():
 def start_solver(thread_count=None):
     global solver_proc
     actual_threads = max(SOLVER_THREADS, thread_count or 1)
-    
-    # 清理旧进程
+    solver_script = _solver_script_path()
+    solver_venv = _solver_venv_dir()
+
+    # ?????
     try:
         import psutil
         for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
             try:
                 cmdline = proc.info.get('cmdline') or []
-                if any('api_solver.py' in str(c) for c in cmdline):
-                    print(f"清理旧 Solver 进程 (PID: {proc.pid})")
+                if _matches_solver_process(cmdline, solver_script, SOLVER_PORT):
+                    print(f"??? Solver ?? (PID: {proc.pid})")
                     proc.kill()
                     time.sleep(1)
             except:
                 pass
     except ImportError:
-        print("⚠️  未安装 psutil，跳过旧 Solver 进程清理")
-    
-    # 启动 Solver
-    print(f"启动 Turnstile Solver... (threads={actual_threads})")
-    
-    # 获取 Python 路径
-    if os.path.exists('venv'):
-        python_path = _get_venv_python('venv')
+        print("??  ??? psutil???? Solver ????")
+
+    # ?? Solver
+    print(f"?? Turnstile Solver... (threads={actual_threads})")
+
+    # ?? Python ??
+    if os.path.exists(solver_venv):
+        python_path = _get_venv_python(solver_venv)
     else:
         python_path = sys.executable
-    
+
     solver_proc = subprocess.Popen(
-        [python_path, 'api_solver.py', '--browser_type', 'chromium', '--thread', str(actual_threads), '--port', SOLVER_PORT],
+        [python_path, solver_script, '--browser_type', 'chromium', '--thread', str(actual_threads), '--port', SOLVER_PORT],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL
     )
-    
-    # 等待启动
+
+    # ????
     for i in range(30):
         try:
             r = std_requests.get(f"{LOCAL_SOLVER_URL}/", timeout=1)
             if r.status_code == 200:
-                print("✅ Solver 已启动\n")
+                print("? Solver ???\n")
                 return True
         except:
             pass
         time.sleep(1)
         if i % 5 == 0:
-            print(f"等待 Solver 启动... ({i}s)")
-    
-    print("❌ Solver 启动超时")
+            print(f"?? Solver ??... ({i}s)")
+
+    print("? Solver ????")
+    if solver_proc:
+        solver_proc.terminate()
+        try:
+            solver_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            solver_proc.kill()
+            solver_proc.wait(timeout=5)
+        solver_proc = None
     return False
 
 def stop_solver():
@@ -605,7 +679,9 @@ def main():
     if not validate_runtime_config(False, show_provider_summary=True):
         return
 
-    prompt_domain_choice()
+    if not prompt_domain_choice():
+        return
+
     count = prompt_register_count()
     concurrency = prompt_concurrency(count)
     upload = prompt_upload_choice()
