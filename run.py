@@ -2,6 +2,9 @@
 import os
 import sys
 import subprocess
+from console_utils import safe_print
+
+print = safe_print
 
 # ──────────────────────────────────────────────
 # 启动前自动检查并安装依赖

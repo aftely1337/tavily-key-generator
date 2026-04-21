@@ -8,12 +8,15 @@ import threading
 import time
 import requests as std_requests
 from camoufox.sync_api import Camoufox
+from console_utils import safe_print
 from config import (
     API_KEY_TIMEOUT,
     EMAIL_CODE_TIMEOUT,
     FIRECRAWL_REGISTER_HEADLESS,
 )
 from mail_provider import get_verification_link
+
+print = safe_print
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SAVE_FILE = os.path.join(_HERE, "firecrawl_accounts.txt")

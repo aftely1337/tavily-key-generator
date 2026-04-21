@@ -1,8 +1,11 @@
 """
 Exa 注册统一入口
 """
+from console_utils import safe_print
 from mail_provider import create_email
 from exa_browser_solver import register_with_browser
+
+print = safe_print
 
 
 def register(email, password):

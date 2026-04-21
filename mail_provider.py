@@ -13,6 +13,7 @@ import time
 
 import requests as std_requests
 
+from console_utils import safe_print
 from config import (
     DUCKMAIL_API_KEY,
     DUCKMAIL_API_URL,
@@ -27,6 +28,8 @@ from config import (
     YYDSMAIL_API_KEY,
     YYDSMAIL_API_URL,
 )
+
+print = safe_print
 
 _DUCKMAIL_DOMAIN_PRIORITY = (
     "baldur.edu.kg",
@@ -267,6 +270,17 @@ def _yydsmail_api_data(response):
     return _unwrap_yydsmail_data(response.json())
 
 
+def _yydsmail_message_items(response):
+    data = _yydsmail_api_data(response)
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        messages = data.get("messages")
+        if isinstance(messages, list):
+            return messages
+    return []
+
+
 
 def _yydsmail_iter_messages(email):
     mailbox = _yydsmail_mailbox_context(email)
@@ -291,7 +305,7 @@ def _yydsmail_iter_messages(email):
     if use_api_key and response.status_code in (401, 403):
         raise YYDSMailAuthConfigError("YYDS Mail auth/config error while listing messages")
 
-    messages = _yydsmail_api_data(response) or []
+    messages = _yydsmail_message_items(response)
     for message in messages:
         message_id = message.get("id")
         if not message_id:

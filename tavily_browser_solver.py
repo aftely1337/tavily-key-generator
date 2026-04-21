@@ -8,6 +8,7 @@ import threading
 import time
 import requests as std_requests
 from camoufox.sync_api import Camoufox
+from console_utils import safe_print
 from config import (
     API_KEY_TIMEOUT,
     EMAIL_CODE_TIMEOUT,
@@ -15,6 +16,8 @@ from config import (
     REGISTER_HEADLESS,
 )
 from mail_provider import get_email_code, get_verification_link
+
+print = safe_print
 
 TURNSTILE_SITEKEY = "0x4AAAAAAAQFNSW6xordsuIq"
 _HERE = os.path.dirname(os.path.abspath(__file__))

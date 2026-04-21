@@ -1,5 +1,8 @@
 import time
 import asyncio
+from console_utils import safe_print
+
+print = safe_print
 
 # 内存数据库，用于临时存储验证码结果
 results_db = {}

@@ -10,6 +10,7 @@ import argparse
 from quart import Quart, request, jsonify
 from camoufox.async_api import AsyncCamoufox
 from patchright.async_api import async_playwright
+from console_utils import safe_text, stream_supports_unicode
 from db_results import init_db, save_result, load_result, cleanup_old_results
 from browser_configs import browser_config
 from rich.console import Console
@@ -106,21 +107,24 @@ class TurnstileAPIServer:
         self.console.clear()
         
         combined_text = Text()
-        combined_text.append("\n📢 Channel: ", style="bold white")
+        safe_file = getattr(self.console, "file", None)
+        combined_text.append(safe_text("\n📢 Channel: ", file=safe_file), style="bold white")
         combined_text.append("https://t.me/D3_vin", style="cyan")
-        combined_text.append("\n💬 Chat: ", style="bold white")
+        combined_text.append(safe_text("\n💬 Chat: ", file=safe_file), style="bold white")
         combined_text.append("https://t.me/D3vin_chat", style="cyan")
-        combined_text.append("\n📁 GitHub: ", style="bold white")
+        combined_text.append(safe_text("\n📁 GitHub: ", file=safe_file), style="bold white")
         combined_text.append("https://github.com/D3-vin", style="cyan")
-        combined_text.append("\n📁 Version: ", style="bold white")
+        combined_text.append(safe_text("\n📁 Version: ", file=safe_file), style="bold white")
         combined_text.append("1.2a", style="green")
         combined_text.append("\n")
+
+        panel_box = box.ROUNDED if stream_supports_unicode(safe_file) else box.ASCII
 
         info_panel = Panel(
             Align.left(combined_text),
             title="[bold blue]Turnstile Solver[/bold blue]",
             subtitle="[bold magenta]Dev by D3vin[/bold magenta]",
-            box=box.ROUNDED,
+            box=panel_box,
             border_style="bright_blue",
             padding=(0, 1),
             width=50

@@ -198,6 +198,20 @@ class YYDSMailProviderTests(unittest.TestCase):
         self.assertEqual(("GET", "https://yyds.test/api/messages/msg-1"), detail_call.args[:2])
         self.assertEqual({"address": email}, detail_call.kwargs["params"])
 
+    def test_yydsmail_iter_messages_accepts_paginated_messages_container(self):
+        email = "issued@mail.test"
+        mail_provider._YYDSMAIL_MAILBOX_CACHE[email] = {"temp_token": "temp-token-1"}
+
+        responses = [
+            FakeResponse(json_data={"data": {"messages": [{"id": "msg-1"}], "total": 1, "unreadCount": 1}}),
+            FakeResponse(json_data={"data": {"id": "msg-1", "subject": "First"}}),
+        ]
+
+        with patch.object(mail_provider.std_requests, "request", side_effect=responses):
+            messages = list(mail_provider._yydsmail_iter_messages(email))
+
+        self.assertEqual([{"id": "msg-1", "subject": "First"}], messages)
+
     def test_yydsmail_iter_messages_logs_warning_and_skips_failed_detail_fetch(self):
         email = "issued@mail.test"
         mail_provider._YYDSMAIL_MAILBOX_CACHE[email] = {"temp_token": "temp-token-1"}
